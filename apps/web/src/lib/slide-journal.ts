@@ -2,6 +2,10 @@
  * Slide text typed but not yet stored, copied to `localStorage` on every change. The database writes in a worker that
  * dies with the tab, so a write that hasn't landed when the tab closes is lost; the copy lands at once, and the next
  * time the deck opens it is saved.
+ *
+ * Each open editor keeps its own journal, under a writer id, and holds a Web Lock of the same name while it is open. A
+ * deck that opens replays only the journals whose lock nobody holds, so it never takes up typing another tab is still
+ * saving and writes it later over that tab's newer text.
  */
 
 /** The parts of `localStorage` the journal uses. */
@@ -15,16 +19,25 @@ export type JournalStorage = {
 
 const prefix = 'sld:journal:';
 
-/** The `localStorage` key that holds a deck's journal. */
-export function journalKey(deckId: string): string {
-	return `${prefix}${deckId}`;
+/**
+ * The `localStorage` key, and Web Lock name, of the journal that `writer` keeps for the deck `deckId`. Without a writer
+ * it is the key one journal per deck was kept under before, which every tab shared.
+ */
+export function journalKey(deckId: string, writer?: string): string {
+	return writer === undefined ? `${prefix}${deckId}` : `${prefix}${deckId}:${writer}`;
+}
+
+/** The deck whose journal `key` holds, if it holds one. */
+function journalDeck(key: string): string | undefined {
+	return key.startsWith(prefix) ? key.slice(prefix.length).split(':', 1)[0] : undefined;
 }
 
 /**
  * A slide's text not yet known to be stored, and the stored texts it was typed over: the text stored when typing began,
- * and the texts since sent to be written, which may have landed.
+ * and the texts since sent to be written, which may have landed. `at` is when it was typed, in milliseconds since the
+ * epoch; entries from before journals had writers lack it.
  */
-type Entry = { text: string; bases: string[] };
+type Entry = { text: string; bases: string[]; at?: number };
 
 type Entries = Record<string, Entry>;
 
@@ -33,14 +46,19 @@ const maxBases = 4;
 
 function isEntry(value: unknown): value is Entry {
 	if (typeof value !== 'object' || value === null) return false;
-	const { text, bases } = value as Record<string, unknown>;
-	return typeof text === 'string' && Array.isArray(bases) && bases.every((base) => typeof base === 'string');
+	const { text, bases, at } = value as Record<string, unknown>;
+	return (
+		typeof text === 'string' &&
+		Array.isArray(bases) &&
+		bases.every((base) => typeof base === 'string') &&
+		(at === undefined || typeof at === 'number')
+	);
 }
 
-function read(storage: () => JournalStorage, deckId: string): Entries {
+function read(storage: () => JournalStorage, key: string): Entries {
 	let value: unknown;
 	try {
-		const text = storage().getItem(journalKey(deckId));
+		const text = storage().getItem(key);
 		value = typeof text === 'string' ? JSON.parse(text) : {};
 	} catch {
 		return {};
@@ -50,29 +68,32 @@ function read(storage: () => JournalStorage, deckId: string): Entries {
 		: (Object.fromEntries(Object.entries(value).filter(([, entry]) => isEntry(entry))) as Entries);
 }
 
-function write(storage: () => JournalStorage, deckId: string, entries: Entries) {
-	const key = journalKey(deckId);
+function remove(storage: () => JournalStorage, key: string) {
 	try {
-		if (Object.keys(entries).length === 0) {
-			storage().removeItem(key);
-			return;
-		}
+		storage().removeItem(key);
+	} catch {
+		// Storage that can't be reached holds no journal to replay.
+	}
+}
+
+function write(storage: () => JournalStorage, key: string, entries: Entries) {
+	if (Object.keys(entries).length === 0) {
+		remove(storage, key);
+		return;
+	}
+	try {
 		storage().setItem(key, JSON.stringify(entries));
 	} catch {
 		// An entry left as it was could later be replayed over newer text, so a journal that can't be written goes. Without
 		// it the app still works; only typing in a tab that closes before its write lands is lost.
-		try {
-			storage().removeItem(key);
-		} catch {
-			// Storage that can't be reached holds no journal to replay.
-		}
+		remove(storage, key);
 	}
 }
 
-function update(storage: () => JournalStorage, deckId: string, change: (entries: Entries) => void) {
-	const entries = read(storage, deckId);
+function update(storage: () => JournalStorage, key: string, change: (entries: Entries) => void) {
+	const entries = read(storage, key);
 	change(entries);
-	write(storage, deckId, entries);
+	write(storage, key, entries);
 }
 
 function withBase(bases: readonly string[], base: string): string[] {
@@ -91,22 +112,23 @@ export type SlideJournal = {
 	drop(slideId: string): void;
 };
 
-/** The journal of the deck `deckId`. */
-export function createSlideJournal(storage: () => JournalStorage, deckId: string): SlideJournal {
+/** The journal that `writer` keeps for the deck `deckId`. */
+export function createSlideJournal(storage: () => JournalStorage, deckId: string, writer: string): SlideJournal {
+	const key = journalKey(deckId, writer);
 	return {
 		record(slideId, text, stored) {
-			update(storage, deckId, (entries) => {
-				entries[slideId] = { text, bases: entries[slideId]?.bases ?? [stored] };
+			update(storage, key, (entries) => {
+				entries[slideId] = { text, bases: entries[slideId]?.bases ?? [stored], at: Date.now() };
 			});
 		},
 		writing(slideId, text) {
-			update(storage, deckId, (entries) => {
+			update(storage, key, (entries) => {
 				const entry = entries[slideId];
 				if (entry) entry.bases = withBase(entry.bases, text);
 			});
 		},
 		stored(slideId, text) {
-			update(storage, deckId, (entries) => {
+			update(storage, key, (entries) => {
 				const entry = entries[slideId];
 				if (!entry) return;
 				if (entry.text === text) delete entries[slideId];
@@ -114,44 +136,113 @@ export function createSlideJournal(storage: () => JournalStorage, deckId: string
 			});
 		},
 		drop(slideId) {
-			update(storage, deckId, (entries) => {
+			update(storage, key, (entries) => {
 				delete entries[slideId];
 			});
 		}
 	};
 }
 
+/** The keys of the journals kept for the deck `deckId`, by any writer. */
+function journalKeys(storage: () => JournalStorage, deckId: string): string[] {
+	const keys: string[] = [];
+	try {
+		const store = storage();
+		for (let index = 0; index < store.length; index++) {
+			const key = store.key(index);
+			if (typeof key === 'string' && journalDeck(key) === deckId) keys.push(key);
+		}
+	} catch {
+		// Storage that can't be reached holds no journal to replay.
+	}
+	return keys;
+}
+
 /**
- * The text to save for each slide of `slides`, as the deck `deckId` opens, from an entry whose base is still the
- * slide's stored text. An entry for a slide that is gone, or whose stored text another tab changed, is dropped, so it
- * never writes over newer text; so is one whose text is already stored.
+ * The text to save for each slide of `slides`, as the deck `deckId` opens in `writer`'s editor, from the journals of
+ * editors that have closed: those not in `live`, and the one shared journal of the builds before. Of the entries for a
+ * slide whose base is still its stored text, the latest typed wins, and it moves to `writer`'s journal until it is
+ * stored. The closed editors' journals then go, so an entry for a slide that is gone, or whose stored text another tab
+ * changed, never writes over newer text; so does one whose text is already stored.
  */
 export function journaledEdits(
 	storage: () => JournalStorage,
 	deckId: string,
-	slides: readonly { id: string; markdown: string }[]
+	writer: string,
+	slides: readonly { id: string; markdown: string }[],
+	live: ReadonlySet<string>
 ): Map<string, string> {
 	const stored = new Map(slides.map(({ id, markdown }) => [id, markdown]));
-	const edits = new Map<string, string>();
-	update(storage, deckId, (entries) => {
-		for (const [id, { text, bases }] of Object.entries(entries)) {
+	const own = journalKey(deckId, writer);
+	const chosen: Entries = {};
+	for (const key of journalKeys(storage, deckId)) {
+		if (key === own || live.has(key)) continue;
+		const entries = Object.entries(read(storage, key));
+		for (const [id, entry] of entries) {
 			const markdown = stored.get(id);
-			if (markdown !== undefined && markdown !== text && bases.includes(markdown)) edits.set(id, text);
-			else delete entries[id];
+			if (markdown === undefined || markdown === entry.text || !entry.bases.includes(markdown)) continue;
+			const latest = chosen[id];
+			if (!latest || (entry.at ?? 0) > (latest.at ?? 0)) chosen[id] = entry;
 		}
-	});
-	return edits;
+		remove(storage, key);
+	}
+	update(storage, own, (entries) => Object.assign(entries, chosen));
+	return new Map(Object.entries(chosen).map(([id, { text }]) => [id, text]));
+}
+
+/** The editor that keeps a journal: its writer id, the journals open editors held as it opened, and its lock's release. */
+export type SlideJournalWriter = { writer: string; live: ReadonlySet<string>; release: () => void };
+
+/** The parts of the Web Locks API the journal uses. */
+export type JournalLocks = Pick<LockManager, 'request' | 'query'>;
+
+/**
+ * Holds the lock that marks the journal `key` as in use, resolving once it is held to the function that lets it go.
+ * Without Web Locks nothing is held, and other tabs replay the journal as they did when every tab shared one.
+ */
+export async function holdJournal(locks: () => JournalLocks | undefined, key: string): Promise<() => void> {
+	const { promise: released, resolve: release } = Promise.withResolvers<void>();
+	const { promise: held, resolve: hold } = Promise.withResolvers<() => void>();
+	const request = async (manager: JournalLocks) => {
+		try {
+			await manager.request(key, () => {
+				hold(release);
+				return released;
+			});
+		} catch {
+			hold(release);
+		}
+	};
+	try {
+		const manager = locks();
+		if (!manager) return release;
+		void request(manager);
+	} catch {
+		return release;
+	}
+	return held;
+}
+
+/** The journals that open editors hold, by key, or none when Web Locks can't say. */
+export async function liveJournals(locks: () => JournalLocks | undefined): Promise<ReadonlySet<string>> {
+	try {
+		const { held = [] } = (await locks()?.query()) ?? {};
+		return new Set(held.flatMap(({ name }) => (name?.startsWith(prefix) ? [name] : [])));
+	} catch {
+		return new Set();
+	}
 }
 
 /** Removes the journals of decks not in `deckIds`, such as deleted ones. */
 export function pruneJournals(storage: () => JournalStorage, deckIds: readonly string[]): void {
-	const kept = new Set(deckIds.map((id) => journalKey(id)));
+	const kept = new Set(deckIds);
 	try {
 		const store = storage();
 		const stale: string[] = [];
 		for (let index = 0; index < store.length; index++) {
 			const key = store.key(index);
-			if (typeof key === 'string' && key.startsWith(prefix) && !kept.has(key)) stale.push(key);
+			const deckId = typeof key === 'string' ? journalDeck(key) : undefined;
+			if (deckId !== undefined && !kept.has(deckId)) stale.push(key as string);
 		}
 		for (const key of stale) store.removeItem(key);
 	} catch {

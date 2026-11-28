@@ -45,6 +45,14 @@ async function runSql(page: Page, statement: string) {
 	);
 }
 
+/** The `localStorage` keys of the deck's journals, the shared one of builds before and each editor's own. */
+function journalKeys(page: Page, id: string): Promise<string[]> {
+	return page.evaluate(
+		(prefix) => Object.keys(localStorage).filter((key) => key === prefix || key.startsWith(`${prefix}:`)),
+		`sld:journal:${id}`
+	);
+}
+
 const slideList = (page: Page) => page.getByRole('navigation', { name: 'Slides' });
 const slideItems = (page: Page) => slideList(page).locator('button[data-index]');
 const selectedItem = (page: Page) => slideList(page).locator('button[aria-current="true"]');
@@ -167,7 +175,7 @@ test("typing not yet stored stays through another tab's changes, and its write t
 		['Slide 1 One, unsaved', 'Slide 2 Two, from A', 'Slide 3 Untitled slide'],
 		withinASecond
 	);
-	expect(await b.evaluate((key) => localStorage.getItem(key), `sld:journal:${id}`)).toBeNull();
+	expect(await journalKeys(b, id)).toEqual([]);
 });
 
 test("another tab's edit to a slide shown later reaches its editor without joining its undo history", async ({
@@ -415,4 +423,77 @@ test('a deck another tab deletes while changes here are not yet saved says they 
 	);
 	await expect(b.getByRole('heading', { level: 1, name: 'Deck deleted' })).toBeVisible(withinASecond);
 	await expect(b.getByText('Changes made here and not yet saved were lost with it.')).toBeVisible();
+});
+
+const refused = '# One, typed';
+
+/** Opens a deck in the test's page and types `refused` there, whose writes fail, so it stays in the journal. */
+async function openRefusing(page: Page): Promise<string> {
+	const id = await createDeck(page, ['# One']);
+	await openDeck(page, id);
+	await runSql(
+		page,
+		`CREATE OR REPLACE FUNCTION refuse() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql;
+		CREATE TRIGGER refuse BEFORE UPDATE ON slides FOR EACH ROW WHEN (NEW.markdown = '${refused}')
+		EXECUTE FUNCTION refuse();`
+	);
+	await editor(page).fill(refused);
+	await expect(saveState(page)).toHaveText('Not saved');
+	return id;
+}
+
+test("a tab opened while another's typing is not yet stored never writes that typing back over newer text", async ({
+	page
+}) => {
+	const a = page;
+	const id = await openRefusing(a);
+	const b = await a.context().newPage();
+	await openDeck(b, id);
+	await expect(editor(b)).toHaveText('# One');
+	await expect(saveState(b)).toHaveText('Saved');
+
+	await runSql(a, 'DROP TRIGGER refuse ON slides');
+	await a.bringToFront();
+	await editor(a).fill('# One, typed, newer');
+	await expect(saveState(a)).toHaveText('Saved');
+	await expect(slideItems(b)).toHaveText(['Slide 1 One, typed, newer'], withinASecond);
+
+	// B flushing what it has, then a reload of each tab, leave A's newer text standing.
+	await b.bringToFront();
+	await editor(b).focus();
+	await editor(b).blur();
+	await b.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+	await expect(saveState(b)).toHaveText('Saved');
+	await expect(editor(b)).toHaveText('# One, typed, newer');
+	await expect(editor(a)).toHaveText('# One, typed, newer');
+	expect(await storedSlides(a, id)).toEqual(['# One, typed, newer']);
+	for (const tab of [a, b]) {
+		await tab.reload();
+		await expect(slideList(tab)).toBeVisible({ timeout: 30_000 });
+		await expect(editor(tab)).toHaveText('# One, typed, newer');
+		await expect(saveState(tab)).toHaveText('Saved');
+	}
+	expect(await storedSlides(a, id)).toEqual(['# One, typed, newer']);
+	expect(await journalKeys(a, id)).toEqual([]);
+});
+
+test('typing a tab closed before storing is saved the next time the deck opens, though another tab had it open', async ({
+	page
+}) => {
+	const a = page;
+	const id = await openRefusing(a);
+	const b = await a.context().newPage();
+	await openDeck(b, id);
+	await expect(editor(b)).toHaveText('# One');
+	await a.close();
+	// B's worker takes over the database from A's, and a statement sent meanwhile fails.
+	await expect(() => runSql(b, 'DROP TRIGGER IF EXISTS refuse ON slides')).toPass();
+	expect(await storedSlides(b, id)).toEqual(['# One']);
+
+	await b.reload();
+	await expect(slideList(b)).toBeVisible({ timeout: 30_000 });
+	await expect(editor(b)).toHaveText('# One, typed');
+	await expect(saveState(b)).toHaveText('Saved');
+	expect(await storedSlides(b, id)).toEqual(['# One, typed']);
+	expect(await journalKeys(b, id)).toEqual([]);
 });
