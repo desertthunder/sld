@@ -40,8 +40,8 @@
 	// A line too long for the stage, such as in a code block, widens neither the stage nor the content, so no resize
 	// reports it: measure the stage's scroll width whenever the slide's DOM, its fonts or its media change. A slide is as
 	// tall as the stage and clips at its bottom margin, so the height that counts is where its lowest child or positioned
-	// element ends, plus that margin. An element that clips its own overflow, such as a code block, hides a line before it reaches the
-	// stage's edge, so the slide also counts as overflowing when one of those clips something.
+	// element ends, plus that margin. An element that clips its own overflow, such as a code block, hides a line before it
+	// reaches the stage's edge, so the slide also counts as overflowing when one of those clips something.
 	$effect(() => {
 		if (!stage) return;
 		const element = stage;

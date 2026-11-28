@@ -50,13 +50,19 @@ function isOutOfFlow(element: Element): boolean {
 	return position === 'absolute' || position === 'fixed';
 }
 
+/** Whether an element draws nothing: it or an ancestor is hidden, fully transparent or inside a closed disclosure. */
+function isHidden(element: Element): boolean {
+	return !element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+}
+
 /**
  * The bottom edge of a slide's lowest child, in stage pixels from the slide's top. The slide is its children's offset
  * parent, so a transform on the stage changes nothing. A child that isn't HTML, such as an inline SVG, is measured on
- * screen and scaled back, and counts for nothing while the stage has no size. So is every absolutely or fixed
- * positioned element at any depth, with its own transforms, since it can end below its parent; one with no size draws
- * nothing and counts for nothing. The title layout's pinned last line counts as if it sat under the rest, a block gap
- * apart, so content that would run into it doesn't fit.
+ * screen and scaled back to whole pixels, as offsets are, and counts for nothing while the stage has no size. So is
+ * every absolutely or fixed positioned element at any depth, with its own transforms, since it can end below its
+ * parent; one that draws nothing, with no size, hidden or fully transparent, counts for nothing. The title layout's
+ * pinned last line counts as if it sat under the rest, a block gap apart, so content that would run into it doesn't
+ * fit.
  */
 export function contentBottom(slide: HTMLElement): number {
 	let bottom = 0;
@@ -68,7 +74,7 @@ export function contentBottom(slide: HTMLElement): number {
 			const { top, height } = slide.getBoundingClientRect();
 			frame = { top, scale: height / slide.offsetHeight };
 		}
-		return frame.scale > 0 ? (box.bottom - frame.top) / frame.scale : 0;
+		return frame.scale > 0 ? Math.round((box.bottom - frame.top) / frame.scale) : 0;
 	};
 	for (const child of slide.children) {
 		if (!(child instanceof HTMLElement)) {
@@ -81,12 +87,12 @@ export function contentBottom(slide: HTMLElement): number {
 			pinnedHeight = Number.parseFloat(getComputedStyle(child).marginTop) + child.offsetHeight;
 			continue;
 		}
-		// A fixed element's offsets don't count from the slide.
-		if (getComputedStyle(child).position === 'fixed') continue;
+		// Measured on screen below: its offsets leave out its transforms, and a fixed one's don't count from the slide.
+		if (isOutOfFlow(child)) continue;
 		bottom = Math.max(bottom, child.offsetTop + child.offsetHeight);
 	}
 	for (const element of slide.querySelectorAll('*')) {
-		if (element === pinned || !isOutOfFlow(element)) continue;
+		if (element === pinned || !isOutOfFlow(element) || isHidden(element)) continue;
 		const box = element.getBoundingClientRect();
 		if (box.width === 0 && box.height === 0) continue;
 		bottom = Math.max(bottom, bottomOnScreen(box));
