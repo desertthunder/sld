@@ -340,7 +340,7 @@ for (const width of [1440, 390]) {
 			width: Math.ceil(box.width),
 			height: Math.ceil(box.height) + 8
 		};
-		const screenshot = await page.screenshot({ clip });
+		const screenshot = await page.screenshot({ clip, scale: 'css' });
 		expect(await page.evaluate(underlineThickness, screenshot.toString('base64'))).toBeCloseTo(1, 0);
 	});
 }
