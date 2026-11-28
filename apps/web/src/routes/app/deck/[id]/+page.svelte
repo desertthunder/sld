@@ -39,7 +39,8 @@
 		}
 		if (!deck) return { status: 'missing' };
 		const writer = crypto.randomUUID();
-		// The lock is held before the journals are read, so a tab opening at the same time leaves this one's alone.
+		// The lock is held before the journals are read, so a tab that reads them later leaves this one's alone. One reading
+		// them a moment before may take what this one replays too, and both write it.
 		const release = await holdJournal(locks, journalKey(deck.id, writer));
 		const live = await liveJournals(locks);
 		return { status: 'found', database, deck, schemes, deckChanges, journal: { writer, live, release } };

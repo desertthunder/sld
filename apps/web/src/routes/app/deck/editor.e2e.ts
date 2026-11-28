@@ -40,8 +40,11 @@ async function storedSlides(page: Page, id: string): Promise<string[] | undefine
 /** The `localStorage` keys of the deck's journals, the shared one of builds before and each editor's own. */
 function journalKeys(page: Page, id: string): Promise<string[]> {
 	return page.evaluate(
-		(prefix) => Object.keys(localStorage).filter((key) => key === prefix || key.startsWith(`${prefix}:`)),
-		`sld:journal:${id}`
+		(id) =>
+			Object.keys(localStorage).filter(
+				(key) => key === `sld:journal:${id}` || key.startsWith(`sld:editor-journal:${id}:`)
+			),
+		id
 	);
 }
 

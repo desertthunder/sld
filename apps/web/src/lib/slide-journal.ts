@@ -17,19 +17,23 @@ export type JournalStorage = {
 	removeItem(key: string): void;
 };
 
-const prefix = 'sld:journal:';
+// Builds before kept one journal per deck under `sharedPrefix`, and their deck list removes every key under it but
+// those, so each editor's journal sits under a prefix those builds leave alone.
+const sharedPrefix = 'sld:journal:';
+const prefix = 'sld:editor-journal:';
 
 /**
  * The `localStorage` key, and Web Lock name, of the journal that `writer` keeps for the deck `deckId`. Without a writer
  * it is the key one journal per deck was kept under before, which every tab shared.
  */
 export function journalKey(deckId: string, writer?: string): string {
-	return writer === undefined ? `${prefix}${deckId}` : `${prefix}${deckId}:${writer}`;
+	return writer === undefined ? `${sharedPrefix}${deckId}` : `${prefix}${deckId}:${writer}`;
 }
 
 /** The deck whose journal `key` holds, if it holds one. */
 function journalDeck(key: string): string | undefined {
-	return key.startsWith(prefix) ? key.slice(prefix.length).split(':', 1)[0] : undefined;
+	if (key.startsWith(prefix)) return key.slice(prefix.length).split(':', 1)[0];
+	return key.startsWith(sharedPrefix) ? key.slice(sharedPrefix.length) : undefined;
 }
 
 /**
@@ -76,24 +80,27 @@ function remove(storage: () => JournalStorage, key: string) {
 	}
 }
 
-function write(storage: () => JournalStorage, key: string, entries: Entries) {
+/** Writes the journal `key`, resolving to whether it now holds `entries`. */
+function didWrite(storage: () => JournalStorage, key: string, entries: Entries): boolean {
 	if (Object.keys(entries).length === 0) {
 		remove(storage, key);
-		return;
+		return true;
 	}
 	try {
 		storage().setItem(key, JSON.stringify(entries));
+		return true;
 	} catch {
 		// An entry left as it was could later be replayed over newer text, so a journal that can't be written goes. Without
 		// it the app still works; only typing in a tab that closes before its write lands is lost.
 		remove(storage, key);
+		return false;
 	}
 }
 
 function update(storage: () => JournalStorage, key: string, change: (entries: Entries) => void) {
 	const entries = read(storage, key);
 	change(entries);
-	write(storage, key, entries);
+	didWrite(storage, key, entries);
 }
 
 function withBase(bases: readonly string[], base: string): string[] {
@@ -162,8 +169,8 @@ function journalKeys(storage: () => JournalStorage, deckId: string): string[] {
  * The text to save for each slide of `slides`, as the deck `deckId` opens in `writer`'s editor, from the journals of
  * editors that have closed: those not in `live`, and the one shared journal of the builds before. Of the entries for a
  * slide whose base is still its stored text, the latest typed wins, and it moves to `writer`'s journal until it is
- * stored. The closed editors' journals then go, so an entry for a slide that is gone, or whose stored text another tab
- * changed, never writes over newer text; so does one whose text is already stored.
+ * stored. Once that journal holds it, the closed editors' journals go, so an entry for a slide that is gone, or whose
+ * stored text another tab changed, never writes over newer text; so does one whose text is already stored.
  */
 export function journaledEdits(
 	storage: () => JournalStorage,
@@ -175,8 +182,8 @@ export function journaledEdits(
 	const stored = new Map(slides.map(({ id, markdown }) => [id, markdown]));
 	const own = journalKey(deckId, writer);
 	const chosen: Entries = {};
-	for (const key of journalKeys(storage, deckId)) {
-		if (key === own || live.has(key)) continue;
+	const closed = journalKeys(storage, deckId).filter((key) => key !== own && !live.has(key));
+	for (const key of closed) {
 		const entries = Object.entries(read(storage, key));
 		for (const [id, entry] of entries) {
 			const markdown = stored.get(id);
@@ -184,9 +191,10 @@ export function journaledEdits(
 			const latest = chosen[id];
 			if (!latest || (entry.at ?? 0) > (latest.at ?? 0)) chosen[id] = entry;
 		}
-		remove(storage, key);
 	}
-	update(storage, own, (entries) => Object.assign(entries, chosen));
+	if (didWrite(storage, own, Object.assign(read(storage, own), chosen))) {
+		for (const key of closed) remove(storage, key);
+	}
 	return new Map(Object.entries(chosen).map(([id, { text }]) => [id, text]));
 }
 
@@ -241,8 +249,9 @@ export function pruneJournals(storage: () => JournalStorage, deckIds: readonly s
 		const stale: string[] = [];
 		for (let index = 0; index < store.length; index++) {
 			const key = store.key(index);
-			const deckId = typeof key === 'string' ? journalDeck(key) : undefined;
-			if (deckId !== undefined && !kept.has(deckId)) stale.push(key as string);
+			if (typeof key !== 'string') continue;
+			const deckId = journalDeck(key);
+			if (deckId !== undefined && !kept.has(deckId)) stale.push(key);
 		}
 		for (const key of stale) store.removeItem(key);
 	} catch {

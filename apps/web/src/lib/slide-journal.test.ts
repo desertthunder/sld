@@ -162,6 +162,23 @@ describe('the slide journal', () => {
 		expect(storage.items.size).toBe(0);
 	});
 
+	it('keeps the closed journals when the journal they move to cannot be written', () => {
+		const storage = memoryStorage();
+		createSlideJournal(() => storage, 'deck', 'closed').record('a', '# One!', '# One');
+		const { setItem } = storage;
+		storage.setItem = (key, value) => {
+			if (key === journalKey('deck', 'open'))
+				throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+			setItem(key, value);
+		};
+		const slides = [{ id: 'a', markdown: '# One' }];
+		expect(journaledEdits(() => storage, 'deck', 'open', slides, none)).toEqual(new Map([['a', '# One!']]));
+		expect(storage.items.keys().toArray()).toEqual([journalKey('deck', 'closed')]);
+		storage.setItem = setItem;
+		expect(journaledEdits(() => storage, 'deck', 'reopened', slides, none)).toEqual(new Map([['a', '# One!']]));
+		expect(storage.items.keys().toArray()).toEqual([journalKey('deck', 'reopened')]);
+	});
+
 	it('replays the latest typing of the closed editors whose base matches, and removes every closed journal', () => {
 		const storage = memoryStorage();
 		let now = 1000;
@@ -197,6 +214,19 @@ describe('pruneJournals', () => {
 			journalKey('kept'),
 			'sld:pane-widths'
 		]);
+	});
+
+	it("keeps each editor's journal through the deck list of builds before", () => {
+		const storage = memoryStorage();
+		createSlideJournal(() => storage, 'deck', 'closed').record('a', '# One!', '# One');
+		storage.setItem(journalKey('deck'), '{}');
+		storage.setItem(journalKey('gone'), '{}');
+		// What the deck list of builds before removed, given the decks it lists.
+		const kept = new Set([journalKey('deck')]);
+		for (const key of storage.items.keys()) {
+			if (key.startsWith('sld:journal:') && !kept.has(key)) storage.removeItem(key);
+		}
+		expect(storage.items.keys().toArray()).toEqual([journalKey('deck', 'closed'), journalKey('deck')]);
 	});
 });
 
