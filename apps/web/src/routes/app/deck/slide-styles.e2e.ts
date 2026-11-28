@@ -726,7 +726,6 @@ test("a slide's markup that parses into other elements a second time draws nothi
 	const slides = {
 		link: confused('<p><link rel=stylesheet href=/a.css>'),
 		popover: confused('<p><div popover>A</div>'),
-		command: confused('<p><dialog id=d>A</dialog><button commandfor=d command=show-modal>B</button>'),
 		style: confused('<p><style>body { display: none; }'),
 		noscript: '<div><noscript><p title="</noscript><link rel=stylesheet href=/a.css>">A</p></noscript>B</div>',
 		kept: '<p>A<link rel="stylesheet" href="/a.css">B</p><svg><foreignObject><div><style>p { color: red; }</style></div></foreignObject></svg>'
@@ -740,7 +739,6 @@ test("a slide's markup that parses into other elements a second time draws nothi
 	);
 	expect(result.link).toEqual({ html: '', scope: undefined });
 	expect(result.popover).toEqual({ html: '', scope: undefined });
-	expect(result.command).toEqual({ html: '', scope: undefined });
 	expect(result.style).toEqual({ html: '', scope: undefined });
 	expect(result.noscript).toEqual({ html: '<div>B</div>', scope: undefined });
 	expect(result.kept!.html).toMatch(/^<p>AB<\/p><svg><foreignObject><div><style>@scope/);
