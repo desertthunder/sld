@@ -49,15 +49,14 @@
 			0 20px 44px var(--shadow);
 	}
 
+	/* Covering the whole card lets the top border bend around its rounded corners. */
 	.card::before {
 		content: '';
 		position: absolute;
-		left: 0;
-		right: 0;
-		top: 0;
-		height: 3px;
-		background: var(--rule);
-		border-radius: 12px 12px 0 0;
+		inset: -1px;
+		border-top: 3px solid var(--rule);
+		border-radius: inherit;
+		pointer-events: none;
 	}
 
 	h1 {
