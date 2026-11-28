@@ -143,6 +143,7 @@
 	.more a {
 		color: var(--link);
 		text-decoration-skip-ink: none;
+		text-decoration-thickness: 1px;
 		text-underline-offset: 3px;
 	}
 

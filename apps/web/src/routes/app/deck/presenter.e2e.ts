@@ -325,6 +325,46 @@ for (const width of [1440, 390]) {
 		await expect(help.locator('section')).toHaveScreenshot(`shortcuts-${width}.png`);
 		await expect(help.locator('.more')).toHaveScreenshot(`shortcuts-link-${width}.png`);
 	});
+
+	test(`the shortcuts link's underline is one pixel thick in every browser, ${width} wide`, async ({ page }) => {
+		const help = await openShortcuts(page, width);
+		const link = help.locator('.more a');
+		await link.evaluate((element) => {
+			element.style.color = 'rgb(0, 0, 0)';
+			element.closest('section')!.style.background = 'rgb(255, 255, 255)';
+		});
+		const box = (await link.boundingBox())!;
+		const clip = {
+			x: Math.floor(box.x),
+			y: Math.floor(box.y),
+			width: Math.ceil(box.width),
+			height: Math.ceil(box.height) + 8
+		};
+		const screenshot = await page.screenshot({ clip });
+		expect(await page.evaluate(underlineThickness, screenshot.toString('base64'))).toBeCloseTo(1, 0);
+	});
+}
+
+/**
+ * Measures, in CSS pixels, the ink of the rows that are inked across the whole width of a screenshot of black text on
+ * white. Only an unbroken underline inks every column, so its rows are the ones counted, antialiased edges included.
+ */
+async function underlineThickness(png: string): Promise<number> {
+	const image = new Image();
+	image.src = `data:image/png;base64,${png}`;
+	await image.decode();
+	const canvas = new OffscreenCanvas(image.width, image.height);
+	const context = canvas.getContext('2d')!;
+	context.drawImage(image, 0, 0);
+	const { data } = context.getImageData(0, 0, image.width, image.height);
+	const margin = 4;
+	let thickness = 0;
+	for (let y = 0; y < image.height; y++) {
+		const inks: number[] = [];
+		for (let x = margin; x < image.width - margin; x++) inks.push(1 - data[(y * image.width + x) * 4]! / 255);
+		if (Math.min(...inks) > 0.1) thickness += inks.reduce((sum, ink) => sum + ink, 0) / inks.length;
+	}
+	return thickness;
 }
 
 test('f toggles full screen, Esc leaves it, and a second Esc returns to the editor', async ({ page }) => {
