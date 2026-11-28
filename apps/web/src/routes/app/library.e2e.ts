@@ -477,6 +477,33 @@ test('the New deck box is empty on the next visit after Create deck, while Open 
 	await expect(pasteBox(page)).toHaveValue('');
 });
 
+test('Create deck in one tab keeps the draft another tab typed since', async ({ page, context }) => {
+	await openLibrary(page);
+	await pasteBox(page).fill('# A deck');
+	const other = await context.newPage();
+	await openLibrary(other);
+	await expect(pasteBox(other)).toHaveValue('# A deck');
+	await pasteBox(other).fill('# B draft');
+	await page.getByRole('button', { name: 'Create deck' }).click();
+	await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+	await other.reload();
+	await waitForApp(other);
+	await expect(pasteBox(other)).toHaveValue('# B draft');
+});
+
+test('a New deck box left blank lets a paste on the next visit fill it', async ({ page }) => {
+	await openLibrary(page);
+	await pasteBox(page).focus();
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('  ');
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('');
+	await page.getByRole('heading', { name: 'Library' }).focus();
+	await paste(page, pasted);
+	await expect(pasteBox(page)).toHaveValue(pasted);
+});
+
 for (const [name, error] of [
 	['full', 'QuotaExceededError'],
 	['blocked', 'SecurityError']

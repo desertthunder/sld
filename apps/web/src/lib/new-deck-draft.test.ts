@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { newDeckDraftKey, readNewDeckDraft, writeNewDeckDraft, type DraftStorage } from '#lib/new-deck-draft.ts';
+import {
+	clearNewDeckDraft,
+	newDeckDraftKey,
+	readNewDeckDraft,
+	writeNewDeckDraft,
+	type DraftStorage
+} from '#lib/new-deck-draft.ts';
 
 function memoryStorage(): DraftStorage & { items: Map<string, string> } {
 	const items = new Map<string, string>();
@@ -47,6 +53,13 @@ describe('writeNewDeckDraft', () => {
 		expect(storage.items.has(newDeckDraftKey)).toBe(false);
 	});
 
+	it('removes the draft when the box holds only blank lines or spaces', () => {
+		const storage = memoryStorage();
+		writeNewDeckDraft(() => storage, '# One');
+		writeNewDeckDraft(() => storage, ' \n\t\n');
+		expect(storage.items.has(newDeckDraftKey)).toBe(false);
+	});
+
 	it('removes an older draft when storage is full, so it never comes back over newer text', () => {
 		const storage = memoryStorage();
 		writeNewDeckDraft(() => storage, '# Older');
@@ -63,5 +76,25 @@ describe('writeNewDeckDraft', () => {
 	it('does nothing when storage is blocked', () => {
 		expect(() => writeNewDeckDraft(blocked, '# Talk')).not.toThrow();
 		expect(() => writeNewDeckDraft(blocked, '')).not.toThrow();
+	});
+});
+
+describe('clearNewDeckDraft', () => {
+	it('removes the draft the deck was made of', () => {
+		const storage = memoryStorage();
+		writeNewDeckDraft(() => storage, '# Talk');
+		clearNewDeckDraft(() => storage, '# Talk');
+		expect(storage.items.has(newDeckDraftKey)).toBe(false);
+	});
+
+	it('keeps a newer draft, typed meanwhile in this tab or another', () => {
+		const storage = memoryStorage();
+		writeNewDeckDraft(() => storage, '# Talk, and more');
+		clearNewDeckDraft(() => storage, '# Talk');
+		expect(storage.items.get(newDeckDraftKey)).toBe('# Talk, and more');
+	});
+
+	it('does nothing when storage is blocked', () => {
+		expect(() => clearNewDeckDraft(blocked, '# Talk')).not.toThrow();
 	});
 });

@@ -23,10 +23,11 @@ export function readNewDeckDraft(storage: () => DraftStorage): string {
 	}
 }
 
-/** Stores `text` as the draft, or removes the draft when `text` is empty. */
+/** Stores `text` as the draft, or removes the draft when `text` is blank. */
 export function writeNewDeckDraft(storage: () => DraftStorage, text: string): void {
 	try {
-		if (text === '') storage().removeItem(newDeckDraftKey);
+		// A blank draft would come back as a box that looks empty yet turns away a paste elsewhere on the page.
+		if (text.trim() === '') storage().removeItem(newDeckDraftKey);
 		else storage().setItem(newDeckDraftKey, text);
 	} catch {
 		// An older draft left behind would come back in place of this text on the next visit, so it goes. The box keeps
@@ -37,4 +38,9 @@ export function writeNewDeckDraft(storage: () => DraftStorage, text: string): vo
 			// Storage that can't be reached holds no draft to bring back.
 		}
 	}
+}
+
+/** Removes the draft once a deck is made of `text`, unless a newer draft, from this tab or another, replaced it. */
+export function clearNewDeckDraft(storage: () => DraftStorage, text: string): void {
+	if (readNewDeckDraft(storage) === text) writeNewDeckDraft(storage, '');
 }

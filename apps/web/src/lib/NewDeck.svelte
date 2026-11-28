@@ -2,7 +2,7 @@
 	import { tick } from 'svelte';
 	import { splitDeck } from '#lib/deck-markdown.ts';
 	import { slideCount } from '#lib/landing.ts';
-	import { readNewDeckDraft, writeNewDeckDraft } from '#lib/new-deck-draft.ts';
+	import { clearNewDeckDraft, readNewDeckDraft, writeNewDeckDraft } from '#lib/new-deck-draft.ts';
 
 	let {
 		isReady,
@@ -43,10 +43,8 @@
 	function create() {
 		if (!isReady || isCreating || slides === 0) return;
 		const markdown = box.markdown;
-		// The box keeps its text until the deck opens, so only the draft goes, and not when text typed meanwhile replaced it.
-		oncreate(markdown, () => {
-			if (box.markdown === markdown) saveDraft('');
-		});
+		// The box keeps its text until the deck opens, so only the draft goes.
+		oncreate(markdown, () => clearNewDeckDraft(() => localStorage, markdown));
 	}
 </script>
 
