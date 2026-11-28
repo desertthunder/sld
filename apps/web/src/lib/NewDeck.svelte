@@ -43,11 +43,9 @@
 	function create() {
 		if (!isReady || isCreating || slides === 0) return;
 		const markdown = box.markdown;
+		// The box keeps its text until the deck opens, so only the draft goes, and not when text typed meanwhile replaced it.
 		oncreate(markdown, () => {
-			// Text typed while the deck was being made isn't in it, so it stays.
-			if (box.markdown !== markdown) return;
-			box.markdown = '';
-			saveDraft('');
+			if (box.markdown === markdown) saveDraft('');
 		});
 	}
 </script>
