@@ -129,7 +129,6 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
-		justify-content: flex-end;
 	}
 
 	dd {
@@ -143,6 +142,8 @@
 
 	.more a {
 		color: var(--link);
+		text-decoration-skip-ink: none;
+		text-underline-offset: 3px;
 	}
 
 	@media (max-width: 480px) {
@@ -161,7 +162,6 @@
 
 	.gesture {
 		color: var(--muted);
-		text-align: right;
 	}
 
 	kbd {
