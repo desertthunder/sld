@@ -283,6 +283,90 @@ test('the shortcuts fit a phone screen without scrolling sideways', async ({ pag
 	expect(await card.evaluate((element) => element === document.activeElement)).toBe(false);
 });
 
+async function openShortcuts(page: Page, width: number) {
+	await page.setViewportSize({ width, height: 900 });
+	const id = await createDeck(page);
+	await present(page, id, '#2');
+	await page.evaluate(async () => {
+		await Promise.all(
+			['500 24px "Hubot Sans Variable"', '400 15px "Mona Sans Variable"', '400 12.5px "Monaspace Neon"'].map(
+				(font) => document.fonts.load(font)
+			)
+		);
+		await document.fonts.ready;
+	});
+	await page.keyboard.press('?');
+	const help = page.getByRole('dialog', { name: 'Shortcuts' });
+	await expect(help).toBeVisible();
+	return help;
+}
+
+for (const width of [1440, 390]) {
+	test(`every row's keys start at the card's left edge and every action at one line, ${width} wide`, async ({
+		page
+	}) => {
+		const help = await openShortcuts(page, width);
+		const left = (await help.locator('dl').boundingBox())!.x;
+		const starts = await help.locator('dt > :first-child').all();
+		expect(starts).toHaveLength(7);
+		for (const start of starts) expect((await start.boundingBox())!.x).toBeCloseTo(left, 0);
+		const actions = await help
+			.locator('dd')
+			.evaluateAll((elements) => elements.map((element) => Math.round(element.getBoundingClientRect().x)));
+		expect(new Set(actions).size).toBe(1);
+	});
+
+	test(`the shortcuts draw their keys in a left column and the link with an unbroken underline, ${width} wide`, async ({
+		page,
+		browserName
+	}) => {
+		test.skip(browserName !== 'chromium', 'The screenshots are Chromium’s.');
+		const help = await openShortcuts(page, width);
+		await expect(help.locator('section')).toHaveScreenshot(`shortcuts-${width}.png`);
+		await expect(help.locator('.more')).toHaveScreenshot(`shortcuts-link-${width}.png`);
+	});
+
+	test(`the shortcuts link's underline is one pixel thick in every browser, ${width} wide`, async ({ page }) => {
+		const help = await openShortcuts(page, width);
+		const link = help.locator('.more a');
+		await link.evaluate((element) => {
+			element.style.color = 'rgb(0, 0, 0)';
+			element.closest('section')!.style.background = 'rgb(255, 255, 255)';
+		});
+		const box = (await link.boundingBox())!;
+		const clip = {
+			x: Math.floor(box.x),
+			y: Math.floor(box.y),
+			width: Math.ceil(box.width),
+			height: Math.ceil(box.height) + 8
+		};
+		const screenshot = await page.screenshot({ clip, scale: 'css' });
+		expect(await page.evaluate(underlineThickness, screenshot.toString('base64'))).toBeCloseTo(1, 0);
+	});
+}
+
+/**
+ * Measures, in CSS pixels, the ink of the rows that are inked across the whole width of a screenshot of black text on
+ * white. Only an unbroken underline inks every column, so its rows are the ones counted, antialiased edges included.
+ */
+async function underlineThickness(png: string): Promise<number> {
+	const image = new Image();
+	image.src = `data:image/png;base64,${png}`;
+	await image.decode();
+	const canvas = new OffscreenCanvas(image.width, image.height);
+	const context = canvas.getContext('2d')!;
+	context.drawImage(image, 0, 0);
+	const { data } = context.getImageData(0, 0, image.width, image.height);
+	const margin = 4;
+	let thickness = 0;
+	for (let y = 0; y < image.height; y++) {
+		const inks: number[] = [];
+		for (let x = margin; x < image.width - margin; x++) inks.push(1 - data[(y * image.width + x) * 4]! / 255);
+		if (Math.min(...inks) > 0.1) thickness += inks.reduce((sum, ink) => sum + ink, 0) / inks.length;
+	}
+	return thickness;
+}
+
 test('f toggles full screen, Esc leaves it, and a second Esc returns to the editor', async ({ page }) => {
 	const id = await createDeck(page);
 	await present(page, id, '#3');
