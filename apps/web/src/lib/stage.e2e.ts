@@ -271,6 +271,45 @@ test('a slide is flagged once its content runs into its bottom margin', async ({
 	await close();
 });
 
+/** A short slide with an element three levels down positioned by `style`. */
+function nested(style: string): string {
+	return `<p>Short</p><div><div><div style="position: ${style}">Below</div></div></div>`;
+}
+
+test('a slide is flagged when a positioned element ends in its bottom margin, at any depth', async ({
+	browser,
+	browserName,
+	playwright
+}) => {
+	// A scaled stage, so a measure in screen pixels that forgot to scale back would be off by a third.
+	const { page, close } = await showSlide(
+		{ browser, browserName, firefox: playwright.firefox },
+		{ width: 640, height: 720, deviceScaleFactor: 1 }
+	);
+	const frame = page.locator('.frame');
+	const article = page.locator('article.slide');
+	const show = (html: string) => article.evaluate((slide, html) => (slide.innerHTML = html), html);
+
+	// The bottom margin starts 984 px down the slide.
+	await show(nested('absolute; top: 880px; height: 104px'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'false');
+	await show(nested('absolute; top: 880px; height: 105px'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'true');
+	await show(nested('fixed; top: 990px'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'true');
+	await show(nested('absolute; top: 800px; transform: translateY(200px)'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'true');
+
+	// Drawn nowhere, or nowhere below the margin.
+	await show(nested('absolute; top: 1200px; display: none'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'false');
+	await show(nested('absolute; top: 1200px; width: 0; height: 0; overflow: visible; font-size: 0'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'false');
+	await show(nested('fixed; top: 0; left: 0'));
+	await expect(frame).toHaveAttribute('data-overflowing', 'false');
+	await close();
+});
+
 test('the sample slide is not flagged at the sizes people use', async ({ browser, browserName, playwright }) => {
 	for (const [width, height] of [
 		[1280, 800],

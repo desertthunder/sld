@@ -44,32 +44,54 @@ function isPinned(child: HTMLElement): boolean {
 	return child.matches('.layout-title > p') && getComputedStyle(child).position === 'absolute';
 }
 
+/** Whether an element is out of the flow, so its box can end anywhere, whatever the size of the boxes around it. */
+function isOutOfFlow(element: Element): boolean {
+	const { position } = getComputedStyle(element);
+	return position === 'absolute' || position === 'fixed';
+}
+
 /**
  * The bottom edge of a slide's lowest child, in stage pixels from the slide's top. The slide is its children's offset
  * parent, so a transform on the stage changes nothing. A child that isn't HTML, such as an inline SVG, is measured on
- * screen and scaled back, and counts for nothing while the stage has no size. The title layout's pinned last line
- * counts as if it sat under the rest, a block gap apart, so content that would run into it doesn't fit.
+ * screen and scaled back, and counts for nothing while the stage has no size. So is every absolutely or fixed
+ * positioned element at any depth, with its own transforms, since it can end below its parent; one with no size draws
+ * nothing and counts for nothing. The title layout's pinned last line counts as if it sat under the rest, a block gap
+ * apart, so content that would run into it doesn't fit.
  */
 export function contentBottom(slide: HTMLElement): number {
 	let bottom = 0;
-	let pinned = 0;
-	let scale: number | undefined;
+	let pinned: HTMLElement | undefined;
+	let pinnedHeight = 0;
+	let frame: { top: number; scale: number } | undefined;
+	const bottomOnScreen = (box: DOMRect): number => {
+		if (!frame) {
+			const { top, height } = slide.getBoundingClientRect();
+			frame = { top, scale: height / slide.offsetHeight };
+		}
+		return frame.scale > 0 ? (box.bottom - frame.top) / frame.scale : 0;
+	};
 	for (const child of slide.children) {
-		if (child instanceof HTMLElement) {
-			if (child.offsetHeight > 0 && isPinned(child)) {
-				// eslint-disable-next-line unicorn/prefer-number-coercion -- The computed margin ends in px, which Number() rejects.
-				pinned = Number.parseFloat(getComputedStyle(child).marginTop) + child.offsetHeight;
-				continue;
-			}
-			bottom = Math.max(bottom, child.offsetTop + child.offsetHeight);
+		if (!(child instanceof HTMLElement)) {
+			bottom = Math.max(bottom, bottomOnScreen(child.getBoundingClientRect()));
 			continue;
 		}
-		scale ??= slide.getBoundingClientRect().height / slide.offsetHeight;
-		if (!(scale > 0)) continue;
-		const top = slide.getBoundingClientRect().top;
-		bottom = Math.max(bottom, (child.getBoundingClientRect().bottom - top) / scale);
+		if (child.offsetHeight > 0 && isPinned(child)) {
+			pinned = child;
+			// eslint-disable-next-line unicorn/prefer-number-coercion -- The computed margin ends in px, which Number() rejects.
+			pinnedHeight = Number.parseFloat(getComputedStyle(child).marginTop) + child.offsetHeight;
+			continue;
+		}
+		// A fixed element's offsets don't count from the slide.
+		if (getComputedStyle(child).position === 'fixed') continue;
+		bottom = Math.max(bottom, child.offsetTop + child.offsetHeight);
 	}
-	return pinned > 0 ? Math.max(bottom + pinned, slide.clientHeight - paddingBottom(slide)) : bottom;
+	for (const element of slide.querySelectorAll('*')) {
+		if (element === pinned || !isOutOfFlow(element)) continue;
+		const box = element.getBoundingClientRect();
+		if (box.width === 0 && box.height === 0) continue;
+		bottom = Math.max(bottom, bottomOnScreen(box));
+	}
+	return pinnedHeight > 0 ? Math.max(bottom + pinnedHeight, slide.clientHeight - paddingBottom(slide)) : bottom;
 }
 
 function paddingBottom(element: HTMLElement): number {
