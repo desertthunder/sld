@@ -2,16 +2,22 @@
 	import { tick } from 'svelte';
 	import { splitDeck } from '#lib/deck-markdown.ts';
 	import { slideCount } from '#lib/landing.ts';
+	import { readNewDeckDraft, writeNewDeckDraft } from '#lib/new-deck-draft.ts';
 
 	let {
 		isReady,
 		isCreating,
 		oncreate
-	}: { isReady: boolean; isCreating: boolean; oncreate: (markdown: string) => void } = $props();
+	}: {
+		isReady: boolean;
+		isCreating: boolean;
+		/** Makes a deck of `markdown`, calling `onsaved` once it is stored. */
+		oncreate: (markdown: string, onsaved: () => void) => void;
+	} = $props();
 
 	const placeholder = '# My talk\n\nFirst slide\n\n---\n\n## Second slide';
 
-	const box = $state({ markdown: '' });
+	const box = $state({ markdown: readNewDeckDraft(() => localStorage) });
 	const hasText = $derived(box.markdown.trim() !== '');
 	const slides = $derived(hasText ? splitDeck(box.markdown).slides.length : 0);
 	let field: HTMLTextAreaElement | undefined = $state();
@@ -24,13 +30,25 @@
 	/** Puts `markdown` in the box, in place of what it held, and moves focus there. */
 	export async function fill(markdown: string) {
 		box.markdown = markdown;
+		saveDraft(markdown);
 		await tick();
 		field?.focus();
 		field?.setSelectionRange(markdown.length, markdown.length);
 	}
 
+	function saveDraft(markdown: string) {
+		writeNewDeckDraft(() => localStorage, markdown);
+	}
+
 	function create() {
-		if (isReady && !isCreating && slides > 0) oncreate(box.markdown);
+		if (!isReady || isCreating || slides === 0) return;
+		const markdown = box.markdown;
+		oncreate(markdown, () => {
+			// Text typed while the deck was being made isn't in it, so it stays.
+			if (box.markdown !== markdown) return;
+			box.markdown = '';
+			saveDraft('');
+		});
 	}
 </script>
 
@@ -47,6 +65,7 @@
 		aria-describedby="new-deck-hint"
 		{placeholder}
 		bind:value={box.markdown}
+		oninput={(event) => saveDraft(event.currentTarget.value)}
 		bind:this={field}></textarea>
 	<div class="row">
 		<button class="create" type="button" disabled={slides === 0 || !isReady || isCreating} onclick={create}>

@@ -104,7 +104,8 @@
 		}
 	}
 
-	async function create(markdown: string) {
+	/** Makes a deck of `markdown` and opens it, calling `onsaved` once the deck is stored. */
+	async function create(markdown: string, onsaved?: () => void) {
 		const { store } = opened;
 		if (!store || library.isCreating) return;
 		library.isCreating = true;
@@ -117,6 +118,7 @@
 			library.isCreating = false;
 			return;
 		}
+		onsaved?.();
 		try {
 			await goto(resolve('/app/deck/[id]', { id }));
 		} catch {
