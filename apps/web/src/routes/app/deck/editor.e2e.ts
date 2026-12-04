@@ -37,6 +37,17 @@ async function storedSlides(page: Page, id: string): Promise<string[] | undefine
 	);
 }
 
+/** The `localStorage` keys of the deck's journals, the shared one of builds before and each editor's own. */
+function journalKeys(page: Page, id: string): Promise<string[]> {
+	return page.evaluate(
+		(id) =>
+			Object.keys(localStorage).filter(
+				(key) => key === `sld:journal:${id}` || key.startsWith(`sld:editor-journal:${id}:`)
+			),
+		id
+	);
+}
+
 const slideList = (page: Page) => page.getByRole('navigation', { name: 'Slides' });
 const slideItems = (page: Page) => slideList(page).locator('button[data-index]');
 const selectedItem = (page: Page) => slideList(page).locator('button[aria-current="true"]');
@@ -241,7 +252,7 @@ test('closing the tab right after typing loses nothing', async ({ page, context 
 	await expect(editor(next)).toHaveText('# One and more');
 	await expect(saveState(next)).toHaveText('Saved');
 	expect(await storedSlides(next, id)).toEqual(['# One and more', '# Two']);
-	expect(await next.evaluate((key) => localStorage.getItem(key), `sld:journal:${id}`)).toBeNull();
+	expect(await journalKeys(next, id)).toEqual([]);
 });
 
 test('typing a closed tab left unsaved never writes over newer text from another tab', async ({ page, context }) => {
@@ -267,8 +278,33 @@ test('typing a closed tab left unsaved never writes over newer text from another
 	);
 	await openDeck(next, id);
 	await expect(editor(next)).toHaveText('# One, elsewhere');
-	expect(await next.evaluate((key) => localStorage.getItem(key), `sld:journal:${id}`)).toBeNull();
+	expect(await journalKeys(next, id)).toEqual([]);
 	expect(await storedSlides(next, id)).toEqual(['# One, elsewhere']);
+});
+
+test('typing an earlier build journaled is saved when the deck opens', async ({ page }) => {
+	const id = await createDeck(page, 'Talk', ['# One', '# Two']);
+	// An earlier build kept one journal per deck, shared by every tab, and its entries had no time.
+	await page.evaluate(
+		async ({ urls, id }) => {
+			const { openDatabase } = (await import(urls.database)) as typeof DatabaseModule;
+			const { getDeck } = (await import(urls.decks)) as typeof DecksModule;
+			const [one, two] = (await getDeck(await openDatabase(), id))!.slides;
+			localStorage.setItem(
+				`sld:journal:${id}`,
+				JSON.stringify({
+					[one!.id]: { text: '# One, journaled', bases: ['# One'] },
+					[two!.id]: { text: '# Two, journaled', bases: ['# Two, before'] }
+				})
+			);
+		},
+		{ urls: modules, id }
+	);
+	await openDeck(page, id);
+	await expect(slideItems(page)).toHaveText(['Slide 1 One, journaled', 'Slide 2 Two']);
+	await expect(saveState(page)).toHaveText('Saved');
+	expect(await storedSlides(page, id)).toEqual(['# One, journaled', '# Two']);
+	expect(await journalKeys(page, id)).toEqual([]);
 });
 
 test('Tab indents, and Esc then Tab leaves the editor, as the hint says', async ({ page }) => {

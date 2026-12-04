@@ -44,7 +44,7 @@
 	import SchemePicker from '#lib/SchemePicker.svelte';
 	import Slide from '#lib/Slide.svelte';
 	import SlideList from '#lib/SlideList.svelte';
-	import { createSlideJournal, journaledEdits } from '#lib/slide-journal.ts';
+	import { createSlideJournal, journaledEdits, type SlideJournalWriter } from '#lib/slide-journal.ts';
 	import { readSlideMeta } from '#lib/slide-meta.ts';
 	import SlidePreview from '#lib/SlidePreview.svelte';
 	import type { Notice } from '#lib/slide-notices.ts';
@@ -56,6 +56,7 @@
 		database,
 		deck,
 		deckChanges,
+		journal: journalWriter,
 		schemes,
 		onmissing
 	}: {
@@ -63,6 +64,8 @@
 		deck: DeckWithSlides;
 		/** Another tab's writes to the deck, heard since before it was read. */
 		deckChanges: DeckChanges;
+		/** This editor's own journal, and the lock it holds until its last write has landed. */
+		journal: SlideJournalWriter;
 		schemes: readonly Scheme[];
 		/** Shows that the deck is gone, and whether changes made here and not yet stored went with it. */
 		onmissing: (isUnsaved: boolean) => void;
@@ -97,9 +100,11 @@
 	// svelte-ignore state_referenced_locally
 	const aspect = deckAspect(deck.aspect);
 	let notices: readonly Notice[] = $state([]);
-	const journal = createSlideJournal(() => localStorage, deckId);
+	// svelte-ignore state_referenced_locally
+	const { writer, live, release } = journalWriter;
+	const journal = createSlideJournal(() => localStorage, deckId, writer);
 	// Typing that a closed tab hadn't stored yet shows at once, and is saved once the editor mounts.
-	const journaled = journaledEdits(() => localStorage, deckId, slides);
+	const journaled = journaledEdits(() => localStorage, deckId, writer, slides, live);
 	const editor: {
 		title: string;
 		scheme: string | null;
@@ -775,7 +780,7 @@
 			removeEventListener('pageshow', onPageShow);
 			document.removeEventListener('visibilitychange', onVisibilityChange);
 			saver.stop();
-			void flush();
+			void flush().finally(release);
 		};
 	});
 </script>
