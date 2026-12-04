@@ -67,15 +67,14 @@
 		border-radius: 12px;
 	}
 
+	/* Covering the whole card lets the top border bend around its rounded corners. */
 	.new-deck::before {
 		content: '';
 		position: absolute;
-		left: -1px;
-		right: -1px;
-		top: -1px;
-		height: 3px;
-		background: var(--rule);
-		border-radius: 12px 12px 0 0;
+		inset: -1px;
+		border-top: 3px solid var(--rule);
+		border-radius: inherit;
+		pointer-events: none;
 	}
 
 	label {
