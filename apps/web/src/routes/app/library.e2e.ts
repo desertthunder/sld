@@ -416,3 +416,131 @@ test('the undo toast leaves the footer readable at the end of a narrow library',
 	const toast = await page.getByRole('status').locator('.toast').boundingBox();
 	expect(version!.y + version!.height).toBeLessThanOrEqual(toast!.y);
 });
+
+test('the New deck box keeps its text after leaving by the header mark, a deck row or a reload', async ({ page }) => {
+	await createDecks(page, [{ title: 'Talk', slides: ['# Talk'] }]);
+	await pasteBox(page).focus();
+	await page.keyboard.type('# Draft\n\n---\n\nSecond');
+	await page.getByRole('banner').getByRole('link', { name: 'sld home', exact: true }).click();
+	await expect(page).toHaveURL(/\/$/, { timeout: 30_000 });
+	await openLibrary(page);
+	await expect(pasteBox(page)).toHaveValue('# Draft\n\n---\n\nSecond');
+	await expect(page.getByText('2 slides', { exact: true })).toBeVisible();
+
+	await titles(page).first().click();
+	await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+	await page.getByRole('link', { name: 'Decks' }).click();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('# Draft\n\n---\n\nSecond');
+
+	await pasteBox(page).press('End');
+	await page.keyboard.type(' slide');
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('# Draft\n\n---\n\nSecond slide');
+
+	// Text pasted onto the page fills the box, and is kept too.
+	await pasteBox(page).fill('');
+	await page.getByRole('heading', { name: 'Library' }).focus();
+	await paste(page, pasted);
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue(pasted);
+
+	// Emptying the box empties the draft.
+	await pasteBox(page).fill('');
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('');
+});
+
+test('the New deck box is empty on the next visit after Create deck, while Open on the sample keeps it', async ({
+	page
+}) => {
+	await openLibrary(page);
+	await pasteBox(page).fill('# Kept');
+	await page.getByRole('button', { name: 'Open', exact: true }).click();
+	await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+	await page.getByRole('link', { name: 'Decks' }).click();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('# Kept');
+
+	await pasteBox(page).fill(pasted);
+	await page.getByRole('button', { name: 'Create deck' }).click();
+	await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+	await page.getByRole('link', { name: 'Decks' }).click();
+	await waitForApp(page);
+	await expect(titles(page)).toHaveText(['Talk', 'How to write Markdown']);
+	await expect(pasteBox(page)).toHaveValue('');
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('');
+});
+
+test('Create deck in one tab keeps the draft another tab typed since', async ({ page, context }) => {
+	await openLibrary(page);
+	await pasteBox(page).fill('# A deck');
+	const other = await context.newPage();
+	await openLibrary(other);
+	await expect(pasteBox(other)).toHaveValue('# A deck');
+	await pasteBox(other).fill('# B draft');
+	await page.getByRole('button', { name: 'Create deck' }).click();
+	await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+	await other.reload();
+	await waitForApp(other);
+	await expect(pasteBox(other)).toHaveValue('# B draft');
+});
+
+test('a New deck box left blank lets a paste on the next visit fill it', async ({ page }) => {
+	await openLibrary(page);
+	await pasteBox(page).focus();
+	await page.keyboard.press('Enter');
+	await page.keyboard.type('  ');
+	await page.reload();
+	await waitForApp(page);
+	await expect(pasteBox(page)).toHaveValue('');
+	await page.getByRole('heading', { name: 'Library' }).focus();
+	await paste(page, pasted);
+	await expect(pasteBox(page)).toHaveValue(pasted);
+});
+
+for (const [name, error] of [
+	['full', 'QuotaExceededError'],
+	['blocked', 'SecurityError']
+] as const) {
+	test(`the New deck box works as before when storage is ${name}`, async ({ page }) => {
+		await page.addInitScript((error) => {
+			const storage = localStorage;
+			const refused = error === 'SecurityError' ? ['getItem', 'setItem', 'removeItem'] : ['setItem'];
+			const wrapped = new Proxy(storage, {
+				get(target, property) {
+					const value: unknown = Reflect.get(target, property);
+					if (typeof value !== 'function') return value;
+					if (typeof property !== 'string' || !refused.includes(property)) return value.bind(target);
+					return (key: string, ...rest: unknown[]) => {
+						if (key === 'sld:new-deck-draft') throw new DOMException('Refused', error);
+						return value.call(target, key, ...rest);
+					};
+				}
+			});
+			Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: () => wrapped });
+		}, error);
+		await openLibrary(page);
+		await pasteBox(page).focus();
+		await page.keyboard.type('# Typed');
+		await expect(pasteBox(page)).toHaveValue('# Typed');
+		await page.getByRole('heading', { name: 'Library' }).focus();
+		await pasteBox(page).fill('');
+		await paste(page, pasted);
+		await expect(pasteBox(page)).toHaveValue(pasted);
+		await expect(page.getByText('3 slides', { exact: true })).toBeVisible();
+		await page.reload();
+		await waitForApp(page);
+		await expect(pasteBox(page)).toHaveValue('');
+		await pasteBox(page).fill(pasted);
+		await page.getByRole('button', { name: 'Create deck' }).click();
+		await expect(page).toHaveURL(/\/app\/deck\/[\da-f-]{36}/, { timeout: 20_000 });
+		const [deck] = await storedDecks(page);
+		expect(deck).toMatchObject({ title: 'Talk' });
+	});
+}
