@@ -486,6 +486,19 @@ test('the preview notes a slide that shrank to fit and one too long to fit, and 
 	await expect(page.getByText(/shrunk to|too long to fit/i)).toHaveCount(0);
 });
 
+test('the preview notes a slide whose raw HTML positions an element below its bottom margin', async ({ page }) => {
+	const below = '<div><div style="position: absolute; top: 1000px">Below the margin</div></div>';
+	const id = await createDeck(page, [`# Positioned\n\n${below}`]);
+
+	await openDeck(page, id);
+	await expect(previewSlide(page).locator('h1')).toHaveText('Positioned', { timeout: 30_000 });
+	await expect(
+		previewPane(page)
+			.getByRole('status')
+			.filter({ hasText: /^Too long to fit, split or trim$/ })
+	).toBeVisible();
+});
+
 test('at phone width the fit note sits on the slide’s top right corner', async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const id = await createDeck(page, [`# Long\n\n${list(12)}`]);
